@@ -1790,7 +1790,8 @@ class _LVPlotter(_CategoricalPlotter):
         vals = np.asarray(vals)
         # Remove infinite values while handling a 'object' dtype
         # that can come from pd.Float64Dtype() input
-        with pd.option_context('mode.use_inf_as_null', True):
+        opt = "mode.use_inf_as_null" if hasattr(pd.options.mode, "use_inf_as_null") else "mode.use_inf_as_na"
+        with pd.option_context(opt, True):
             vals = vals[~pd.isnull(vals)]
         n = len(vals)
         p = self.outlier_prop
