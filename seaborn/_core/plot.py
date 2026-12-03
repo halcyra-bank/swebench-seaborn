@@ -1475,7 +1475,8 @@ class Plotter:
 
                 axes_df = self._filter_subplot_data(df, view)
 
-                with pd.option_context("mode.use_inf_as_null", True):
+                opt = "mode.use_inf_as_null" if hasattr(pd.options.mode, "use_inf_as_null") else "mode.use_inf_as_na"
+                with pd.option_context(opt, True):
                     if keep_na:
                         # The simpler thing to do would be x.dropna().reindex(x.index).
                         # But that doesn't work with the way that the subset iteration
@@ -1627,10 +1628,35 @@ class Plotter:
 
     def _finalize_figure(self, p: Plot) -> None:
 
+        from seaborn._core.scales import Nominal
+
         for sub in self._subplots:
             ax = sub["ax"]
             for axis in "xy":
                 axis_key = sub[axis]
+
+                # Nominal coordinate axes should behave like categorical axes in
+                # seaborn's categorical plots: +/- 0.5 padding, no grid, and (on y)
+                # inverted axis. Apply these defaults unless the user set limits.
+                scale = self._scales.get(axis_key)
+                nominal_y = isinstance(scale, Nominal) and axis == "y"
+                if isinstance(scale, Nominal):
+
+                    # Hide grid on the nominal axis even if the style would show it.
+                    if axis == "x":
+                        ax.xaxis.grid(False)
+                    else:
+                        ax.yaxis.grid(False)
+
+                    # Set categorical-style axis bounds unless user specified limits.
+                    if axis_key not in p._limits:
+                        ticks = getattr(ax, f"get_{axis}ticks")()
+                        n = len(ticks)
+                        if n:
+                            if axis == "x":
+                                ax.set_xlim(-.5, n - .5, auto=None)
+                            else:
+                                ax.set_ylim(-.5, n - .5, auto=None)
 
                 # Axis limits
                 if axis_key in p._limits:
@@ -1643,6 +1669,10 @@ class Plotter:
                     if isinstance(b, str):
                         hi = cast(float, hi) + 0.5
                     ax.set(**{f"{axis}lim": (lo, hi)})
+
+                # Categorical y-axes are shown top-to-bottom
+                if nominal_y:
+                    ax.yaxis.set_inverted(True)
 
         engine_default = None if p._target is not None else "tight"
         layout_engine = p._layout_spec.get("engine", engine_default)
