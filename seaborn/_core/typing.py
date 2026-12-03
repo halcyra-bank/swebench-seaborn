@@ -1,8 +1,8 @@
 from __future__ import annotations
 
-from collections.abc import Iterable, Mapping
 from datetime import date, datetime, timedelta
-from typing import Any, Optional, Union, Tuple, List, Dict, Protocol
+from typing import Any, Optional, Union, Mapping, Tuple, List, Dict
+from collections.abc import Hashable, Iterable
 
 from numpy import ndarray  # TODO use ArrayLike?
 from pandas import DataFrame, Series, Index, Timestamp, Timedelta
@@ -17,16 +17,7 @@ Vector = Union[Series, Index, ndarray]
 VariableSpec = Union[ColumnName, Vector, None]
 VariableSpecList = Union[List[VariableSpec], Index, None]
 
-
-# A DataSource can be a DataFrame, an object that is convertible to a DataFrame,
-# or a Mapping, and is optional in all contexts where it is used.
-class DataFrameProtocol(Protocol):
-
-    def to_pandas(self) -> DataFrame:
-        ...
-
-
-DataSource = Union[DataFrame, DataFrameProtocol, Mapping, None]
+DataSource = Union[DataFrame, Mapping[Hashable, Vector], None]
 
 OrderSpec = Union[Iterable, None]  # TODO technically str is iterable
 NormSpec = Union[Tuple[Optional[float], Optional[float]], Normalize, None]
@@ -45,10 +36,4 @@ class Default:
         return "<default>"
 
 
-class Deprecated:
-    def __repr__(self):
-        return "<deprecated>"
-
-
 default = Default()
-deprecated = Deprecated()

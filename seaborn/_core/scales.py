@@ -36,11 +36,9 @@ from pandas import Series
 
 from seaborn._core.rules import categorical_order
 from seaborn._core.typing import Default, default
-from seaborn.utils import _version_predates
 
 from typing import TYPE_CHECKING
 if TYPE_CHECKING:
-    from seaborn._core.plot import Plot
     from seaborn._core.properties import Property
     from numpy.typing import ArrayLike, NDArray
 
@@ -62,7 +60,7 @@ class Scale:
     _pipeline: Pipeline
     _matplotlib_scale: ScaleBase
     _spacer: staticmethod
-    _legend: tuple[list[Any], list[str]] | None
+    _legend: tuple[list[str], list[Any]] | None
 
     def __post_init__(self):
 
@@ -82,7 +80,7 @@ class Scale:
     def _get_formatter(self, locator: Locator | None = None):
         raise NotImplementedError()
 
-    def _get_scale(self, axis: Axis | None, forward: Callable, inverse: Callable):
+    def _get_scale(self, name: str, forward: Callable, inverse: Callable):
 
         major_locator, minor_locator = self._get_locators(**self._tick_params)
         major_formatter = self._get_formatter(major_locator, **self._label_params)
@@ -94,9 +92,7 @@ class Scale:
                     axis.set_minor_locator(minor_locator)
                 axis.set_major_formatter(major_formatter)
 
-        return (InternalScale(axis, (forward, inverse))
-                if _version_predates(mpl, '3.11.0rc1')
-                else InternalScale((forward, inverse)))
+        return InternalScale(name, (forward, inverse))
 
     def _spacing(self, x: Series) -> float:
         space = self._spacer(x)
@@ -110,10 +106,6 @@ class Scale:
         self, data: Series, prop: Property, axis: Axis | None = None,
     ) -> Scale:
         raise NotImplementedError()
-
-    def _finalize(self, p: Plot, axis: Axis) -> None:
-        """Perform scale-specific axis tweaks after adding artists."""
-        pass
 
     def __call__(self, data: Series) -> ArrayLike:
 
@@ -149,18 +141,14 @@ class Scale:
 
 
 @dataclass
-class Boolean(Scale):
+class Nominal(Scale):
     """
-    A scale with a discrete domain of True and False values.
-
-    The behavior is similar to the :class:`Nominal` scale, but property
-    mappings and legends will use a [True, False] ordering rather than
-    a sort using numeric rules. Coordinate variables accomplish this by
-    inverting axis limits so as to maintain underlying numeric positioning.
-    Input data are cast to boolean values, respecting missing data.
-
+    A categorical scale without relative importance / magnitude.
     """
-    values: tuple | list | dict | None = None
+    # Categorical (convert to strings), un-sortable
+
+    values: tuple | str | list | dict | None = None
+    order: list | None = None
 
     _priority: ClassVar[int] = 3
 
@@ -174,97 +162,8 @@ class Boolean(Scale):
         if new._label_params is None:
             new = new.label()
 
-        def na_safe_cast(x):
-            # TODO this doesn't actually need to be a closure
-            if np.isscalar(x):
-                return float(bool(x))
-            else:
-                if hasattr(x, "notna"):
-                    # Handle pd.NA; np<>pd interop with NA is tricky
-                    use = x.notna().to_numpy()
-                else:
-                    use = np.isfinite(x)
-                out = np.full(len(x), np.nan, dtype=float)
-                out[use] = x[use].astype(bool).astype(float)
-                return out
-
-        new._pipeline = [na_safe_cast, prop.get_mapping(new, data)]
-        new._spacer = _default_spacer
-        if prop.legend:
-            new._legend = [True, False], ["True", "False"]
-
-        forward, inverse = _make_identity_transforms()
-        mpl_scale = new._get_scale(axis, forward, inverse)
-
-        axis = PseudoAxis(mpl_scale) if axis is None else axis
-        mpl_scale.set_default_locators_and_formatters(axis)
-        new._matplotlib_scale = mpl_scale
-
-        return new
-
-    def _finalize(self, p: Plot, axis: Axis) -> None:
-
-        # We want values to appear in a True, False order but also want
-        # True/False to be drawn at 1/0 positions respectively to avoid nasty
-        # surprises if additional artists are added through the matplotlib API.
-        # We accomplish this using axis inversion akin to what we do in Nominal.
-
-        ax = axis.axes
-        name = axis.axis_name
-        axis.grid(False, which="both")
-        if name not in p._limits:
-            nticks = len(axis.get_major_ticks())
-            lo, hi = -.5, nticks - .5
-            if name == "x":
-                lo, hi = hi, lo
-            set_lim = getattr(ax, f"set_{name}lim")
-            set_lim(lo, hi, auto=None)
-
-    def tick(self, locator: Locator | None = None):
-        new = copy(self)
-        new._tick_params = {"locator": locator}
-        return new
-
-    def label(self, formatter: Formatter | None = None):
-        new = copy(self)
-        new._label_params = {"formatter": formatter}
-        return new
-
-    def _get_locators(self, locator):
-        if locator is not None:
-            return locator
-        return FixedLocator([0, 1]), None
-
-    def _get_formatter(self, locator, formatter):
-        if formatter is not None:
-            return formatter
-        return FuncFormatter(lambda x, _: str(bool(x)))
-
-
-@dataclass
-class Nominal(Scale):
-    """
-    A categorical scale without relative importance / magnitude.
-    """
-    # Categorical (convert to strings), un-sortable
-
-    values: tuple | str | list | dict | None = None
-    order: list | None = None
-
-    _priority: ClassVar[int] = 4
-
-    def _setup(
-        self, data: Series, prop: Property, axis: Axis | None = None,
-    ) -> Scale:
-
-        new = copy(self)
-        if new._tick_params is None:
-            new = new.tick()
-        if new._label_params is None:
-            new = new.label()
-
         # TODO flexibility over format() which isn't great for numbers / dates
-        stringify = np.vectorize(format, otypes=["object"])
+        stringify = np.vectorize(format)
 
         units_seed = categorical_order(data, new.order)
 
@@ -281,6 +180,8 @@ class Nominal(Scale):
         # major_formatter = new._get_formatter(major_locator, **new._label_params)
 
         class CatScale(mpl.scale.LinearScale):
+            name = None  # To work around mpl<3.4 compat issues
+
             def set_default_locators_and_formatters(self, axis):
                 ...
                 # axis.set_major_locator(major_locator)
@@ -288,8 +189,7 @@ class Nominal(Scale):
                 #     axis.set_minor_locator(minor_locator)
                 # axis.set_major_formatter(major_formatter)
 
-        mpl_scale = (CatScale(axis) if _version_predates(mpl, '3.11.0rc1')
-                     else CatScale())
+        mpl_scale = CatScale(data.name)
         if axis is None:
             axis = PseudoAxis(mpl_scale)
 
@@ -317,28 +217,23 @@ class Nominal(Scale):
             out[keep] = axis.convert_units(stringify(x[keep]))
             return out
 
-        new._pipeline = [convert_units, prop.get_mapping(new, data)]
-        new._spacer = _default_spacer
+        new._pipeline = [
+            convert_units,
+            prop.get_mapping(new, data),
+            # TODO how to handle color representation consistency?
+        ]
+
+        def spacer(x):
+            return 1
+
+        new._spacer = spacer
 
         if prop.legend:
             new._legend = units_seed, list(stringify(units_seed))
 
         return new
 
-    def _finalize(self, p: Plot, axis: Axis) -> None:
-
-        ax = axis.axes
-        name = axis.axis_name
-        axis.grid(False, which="both")
-        if name not in p._limits:
-            nticks = len(axis.get_major_ticks())
-            lo, hi = -.5, nticks - .5
-            if name == "y":
-                lo, hi = hi, lo
-            set_lim = getattr(ax, f"set_{name}lim")
-            set_lim(lo, hi, auto=None)
-
-    def tick(self, locator: Locator | None = None) -> Nominal:
+    def tick(self, locator: Locator | None = None):
         """
         Configure the selection of ticks for the scale's axis or legend.
 
@@ -357,10 +252,12 @@ class Nominal(Scale):
 
         """
         new = copy(self)
-        new._tick_params = {"locator": locator}
+        new._tick_params = {
+            "locator": locator,
+        }
         return new
 
-    def label(self, formatter: Formatter | None = None) -> Nominal:
+    def label(self, formatter: Formatter | None = None):
         """
         Configure the selection of labels for the scale's axis or legend.
 
@@ -380,7 +277,9 @@ class Nominal(Scale):
 
         """
         new = copy(self)
-        new._label_params = {"formatter": formatter}
+        new._label_params = {
+            "formatter": formatter,
+        }
         return new
 
     def _get_locators(self, locator):
@@ -432,7 +331,7 @@ class ContinuousBase(Scale):
 
         forward, inverse = new._get_transform()
 
-        mpl_scale = new._get_scale(axis, forward, inverse)
+        mpl_scale = new._get_scale(str(data.name), forward, inverse)
 
         if axis is None:
             axis = PseudoAxis(mpl_scale)
@@ -447,7 +346,7 @@ class ContinuousBase(Scale):
                 vmin, vmax = data.min(), data.max()
             else:
                 vmin, vmax = new.norm
-            vmin, vmax = map(float, axis.convert_units((vmin, vmax)))
+            vmin, vmax = axis.convert_units((vmin, vmax))
             a = forward(vmin)
             b = forward(vmax) - forward(vmin)
 
@@ -479,14 +378,6 @@ class ContinuousBase(Scale):
             axis.set_view_interval(vmin, vmax)
             locs = axis.major.locator()
             locs = locs[(vmin <= locs) & (locs <= vmax)]
-            # Avoid having an offset / scientific notation in a legend
-            # as we don't represent that anywhere so it ends up incorrect.
-            # This could become an option (e.g. Continuous.label(offset=True))
-            # in which case we would need to figure out how to show it.
-            if hasattr(axis.major.formatter, "set_useOffset"):
-                axis.major.formatter.set_useOffset(False)
-            if hasattr(axis.major.formatter, "set_scientific"):
-                axis.major.formatter.set_scientific(False)
             labels = axis.major.formatter.format_ticks(locs)
             new._legend = list(locs), list(labels)
 
@@ -616,9 +507,8 @@ class Continuous(ContinuousBase):
             Pre-configured formatter to use; other parameters will be ignored.
         like : str or callable
             Either a format pattern (e.g., `".2f"`), a format string with fields named
-            `x` and/or `pos` (e.g., `"${x:.2f}"`), or a callable with a signature like
-            `f(x: float, pos: int) -> str`. In the latter variants, `x` is passed as the
-            tick value and `pos` is passed as the tick index.
+            `x` and/or `pos` (e.g., `"${x:.2f}"`), or a callable that consumes a number
+            and returns a string.
         base : number
             Use log formatter (with scientific notation) having this value as the base.
             Set to `None` to override the default formatter with a log transform.
@@ -1088,7 +978,3 @@ def _make_power_transforms(exp: float) -> TransFuncs:
         return np.sign(x) * np.power(np.abs(x), 1 / exp)
 
     return forward, inverse
-
-
-def _default_spacer(x: Series) -> float:
-    return 1

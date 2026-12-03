@@ -6,7 +6,6 @@ from numpy.testing import assert_array_equal, assert_array_almost_equal
 
 from seaborn._core.groupby import GroupBy
 from seaborn._stats.density import KDE, _no_scipy
-from seaborn._compat import groupby_apply_include_groups
 
 
 class TestKDE:
@@ -94,10 +93,7 @@ class TestKDE:
 
         areas = (
             res.groupby("alpha")
-            .apply(
-                lambda x: self.integrate(x["density"], x[ori]),
-                **groupby_apply_include_groups(False),
-            )
+            .apply(lambda x: self.integrate(x["density"], x[ori]))
         )
 
         if common_norm:
@@ -115,18 +111,11 @@ class TestKDE:
         def integrate_by_color_and_sum(x):
             return (
                 x.groupby("color")
-                .apply(
-                    lambda y: self.integrate(y["density"], y[ori]),
-                    **groupby_apply_include_groups(False)
-                )
+                .apply(lambda y: self.integrate(y["density"], y[ori]))
                 .sum()
             )
 
-        areas = (
-            res
-            .groupby("alpha")
-            .apply(integrate_by_color_and_sum, **groupby_apply_include_groups(False))
-        )
+        areas = res.groupby("alpha").apply(integrate_by_color_and_sum)
         assert_array_almost_equal(areas, [1, 1], decimal=3)
 
     @pytest.mark.parametrize("param", ["norm", "grid"])
@@ -206,7 +195,7 @@ class TestKDE:
 
         val, ori = "xy"
         df["weight"] = 1
-        df = df[[ori, "weight"]].astype(float)
+        df = df[[ori, "weight"]]
         df.loc[:4, col] = np.nan
         gb = self.get_groupby(df, ori)
         res = KDE()(df, gb, ori, {})

@@ -54,7 +54,7 @@ def _convert_colors(colors):
         return list(map(to_rgb, colors))
     except ValueError:
         # If we get here, we have nested lists
-        return [list(map(to_rgb, color_list)) for color_list in colors]
+        return [list(map(to_rgb, l)) for l in colors]
 
 
 def _matrix_mask(data, mask):
@@ -69,14 +69,7 @@ def _matrix_mask(data, mask):
     if mask is None:
         mask = np.zeros(data.shape, bool)
 
-    if isinstance(mask, pd.DataFrame):
-        # For DataFrame masks, ensure that semantic labels match data
-        if not mask.index.equals(data.index) \
-           and mask.columns.equals(data.columns):
-            err = "Mask must have the same index and columns as data."
-            raise ValueError(err)
-    elif hasattr(mask, "__array__"):
-        mask = np.asarray(mask)
+    if isinstance(mask, np.ndarray):
         # For array masks, ensure that shape matches data then convert
         if mask.shape != data.shape:
             raise ValueError("Mask must have the same shape as data.")
@@ -85,6 +78,13 @@ def _matrix_mask(data, mask):
                             index=data.index,
                             columns=data.columns,
                             dtype=bool)
+
+    elif isinstance(mask, pd.DataFrame):
+        # For DataFrame masks, ensure that semantic labels match data
+        if not mask.index.equals(data.index) \
+           and mask.columns.equals(data.columns):
+            err = "Mask must have the same index and columns as data."
+            raise ValueError(err)
 
     # Add any cells with missing data to the mask
     # This works around an issue where `plt.pcolormesh` doesn't represent
@@ -252,7 +252,7 @@ class _HeatMapper:
         height, width = self.annot_data.shape
         xpos, ypos = np.meshgrid(np.arange(width) + .5, np.arange(height) + .5)
         for x, y, m, color, val in zip(xpos.flat, ypos.flat,
-                                       mesh.get_array().flat, mesh.get_facecolors(),
+                                       mesh.get_array(), mesh.get_facecolors(),
                                        self.annot_data.flat):
             if m is not np.ma.masked:
                 lum = relative_luminance(color)
@@ -298,7 +298,7 @@ class _HeatMapper:
 
         # setting vmin/vmax in addition to norm is deprecated
         # so avoid setting if norm is set
-        if kws.get("norm") is None:
+        if "norm" not in kws:
             kws.setdefault("vmin", self.vmin)
             kws.setdefault("vmax", self.vmax)
 
@@ -554,7 +554,7 @@ class _DendrogramPlotter:
         try:
             return self._calculate_linkage_fastcluster()
         except ImportError:
-            if np.prod(self.shape) >= 10000:
+            if np.product(self.shape) >= 10000:
                 msg = ("Clustering large matrix with scipy. Installing "
                        "`fastcluster` may give better performance.")
                 warnings.warn(msg)
