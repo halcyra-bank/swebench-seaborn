@@ -121,11 +121,7 @@ if __name__ == "__main__":
     ep = ExecutePreprocessor(
         timeout=600,
         kernel_name=kernel,
-        extra_arguments=[
-            "--InlineBackend.rc=figure.dpi=88",
-            # Silence ipykernel's "running over TCP without encryption" warning
-            "--IPKernelApp.log_level=ERROR",
-        ]
+        extra_arguments=["--InlineBackend.rc=figure.dpi=88"]
     )
     ep.preprocess(nb, {"metadata": {"path": basedir}})
 

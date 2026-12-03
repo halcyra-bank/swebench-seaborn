@@ -5,7 +5,7 @@ from typing import ClassVar, cast
 try:
     from typing import Literal
 except ImportError:
-    from typing_extensions import Literal
+    from typing_extensions import Literal  # type: ignore
 
 import numpy as np
 from pandas import DataFrame
@@ -13,6 +13,7 @@ from pandas import DataFrame
 from seaborn._core.scales import Scale
 from seaborn._core.groupby import GroupBy
 from seaborn._stats.base import Stat
+from seaborn.external.version import Version
 
 
 # From https://github.com/numpy/numpy/blob/main/numpy/lib/function_base.pyi
@@ -63,7 +64,10 @@ class Perc(Stat):
         k = list(np.linspace(0, 100, self.k)) if isinstance(self.k, int) else self.k
         method = cast(_MethodKind, self.method)
         values = data[var].dropna()
-        res = np.percentile(values, k, method=method)
+        if Version(np.__version__) < Version("1.22.0"):
+            res = np.percentile(values, k, interpolation=method)  # type: ignore
+        else:
+            res = np.percentile(data[var].dropna(), k, method=method)
         return DataFrame({var: res, "percentile": k})
 
     def __call__(

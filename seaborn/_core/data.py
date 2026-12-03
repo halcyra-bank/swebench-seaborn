@@ -52,19 +52,13 @@ class PlotData:
         variables: dict[str, VariableSpec],
     ):
 
-        data = handle_data_source(data)
         frame, names, ids = self._assign_variables(data, variables)
 
         self.frame = frame
         self.names = names
         self.ids = ids
 
-        # The reason we possibly have a dictionary of frames is to support the
-        # Plot.pair operation, post scaling, where each x/y variable needs its
-        # own frame. This feels pretty clumsy and there are a bunch of places in
-        # the client code with awkard if frame / elif frames constructions.
-        # It would be great to have a cleaner abstraction here.
-        self.frames = {}
+        self.frames = {}  # TODO this is a hack, remove
 
         self.source_data = data
         self.source_vars = variables
@@ -81,7 +75,7 @@ class PlotData:
         variables: dict[str, VariableSpec] | None,
     ) -> PlotData:
         """Add, replace, or drop variables and return as a new dataset."""
-        # Inherit the original source of the upstream data by default
+        # Inherit the original source of the upsteam data by default
         if data is None:
             data = self.source_data
 
@@ -104,7 +98,7 @@ class PlotData:
         # Because we are combining distinct columns, this is perhaps more
         # naturally thought of as a "merge"/"join". But using concat because
         # some simple testing suggests that it is marginally faster.
-        frame = pd.concat(parts, axis=1, sort=False)
+        frame = pd.concat(parts, axis=1, sort=False, copy=False)
 
         names = {k: v for k, v in self.names.items() if k not in disinherit}
         names.update(new.names)
@@ -124,7 +118,7 @@ class PlotData:
 
     def _assign_variables(
         self,
-        data: DataFrame | Mapping | None,
+        data: DataSource,
         variables: dict[str, VariableSpec],
     ) -> tuple[DataFrame, dict[str, str | None], dict[str, str | int]]:
         """
@@ -153,8 +147,6 @@ class PlotData:
 
         Raises
         ------
-        TypeError
-            When data source is not a DataFrame or Mapping.
         ValueError
             When variables are strings that don't appear in `data`, or when they are
             non-indexed vector datatypes that have a different length from `data`.
@@ -170,12 +162,15 @@ class PlotData:
         ids = {}
 
         given_data = data is not None
-        if data is None:
+        if data is not None:
+            source_data = data
+        else:
             # Data is optional; all variables can be defined as vectors
             # But simplify downstream code by always having a usable source data object
             source_data = {}
-        else:
-            source_data = data
+
+        # TODO Generally interested in accepting a generic DataFrame interface
+        # Track https://data-apis.org/ for development
 
         # Variables can also be extracted from the index of a DataFrame
         if isinstance(source_data, pd.DataFrame):
@@ -252,7 +247,7 @@ class PlotData:
 
                 # Try to infer the original name using pandas-like metadata
                 if hasattr(val, "name"):
-                    names[key] = ids[key] = str(val.name)
+                    names[key] = ids[key] = str(val.name)  # type: ignore  # mypy/1424
                 else:
                     names[key] = None
                     ids[key] = id(val)
@@ -263,23 +258,3 @@ class PlotData:
         frame = pd.DataFrame(plot_data)
 
         return frame, names, ids
-
-
-def handle_data_source(data: DataSource) -> pd.DataFrame | Mapping | None:
-    """Convert the data source object to a common union representation."""
-    if isinstance(data, pd.DataFrame) or isinstance(data, Mapping) or data is None:
-        return data
-    elif hasattr(data, "to_pandas"):
-        try:
-            df = data.to_pandas()
-        except Exception as err:
-            msg = (
-                "Encountered an exception when converting data source "
-                "to a pandas DataFrame. See traceback above for details."
-            )
-            raise RuntimeError(msg) from err
-        if isinstance(df, pd.DataFrame):
-            return df
-
-    msg = f"Data source must be a DataFrame or Mapping, not {type(data)!r}."
-    raise TypeError(msg)

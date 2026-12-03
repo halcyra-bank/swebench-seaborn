@@ -1,48 +1,16 @@
 from __future__ import annotations
 from dataclasses import dataclass
-from typing import ClassVar
+from warnings import warn
 
 import numpy as np
 import pandas as pd
-from pandas import DataFrame
 
 from seaborn._core.groupby import GroupBy
-from seaborn._core.scales import Scale
 from seaborn._stats.base import Stat
 
 from typing import TYPE_CHECKING
 if TYPE_CHECKING:
     from numpy.typing import ArrayLike
-
-
-@dataclass
-class Count(Stat):
-    """
-    Count distinct observations within groups.
-
-    See Also
-    --------
-    Hist : A more fully-featured transform including binning and/or normalization.
-
-    Examples
-    --------
-    .. include:: ../docstrings/objects.Count.rst
-
-    """
-    group_by_orient: ClassVar[bool] = True
-
-    def __call__(
-        self, data: DataFrame, groupby: GroupBy, orient: str, scales: dict[str, Scale],
-    ) -> DataFrame:
-
-        var = {"x": "y", "y": "x"}[orient]
-        res = (
-            groupby
-            .agg(data.assign(**{var: data[orient]}), {var: len})
-            .dropna(subset=["x", "y"])
-            .reset_index(drop=True)
-        )
-        return res
 
 
 @dataclass
@@ -66,8 +34,6 @@ class Hist(Stat):
         of bins, or the bin breaks. Passed to :func:`numpy.histogram_bin_edges`.
     binwidth : float
         Width of each bin; overrides `bins` but can be used with `binrange`.
-        Note that if `binwidth` does not evenly divide the bin range, the actual
-        bin width used will be only approximately equal to the parameter value.
     binrange : (min, max)
         Lowest and highest value for bin edges; can be used with either
         `bins` (when a number) or `binwidth`. Defaults to data extremes.
@@ -86,6 +52,7 @@ class Hist(Stat):
 
     Notes
     -----
+
     The choice of bins for computing and plotting a histogram can exert
     substantial influence on the insights that one is able to draw from the
     visualization. If the bins are too large, they may erase important features.
@@ -98,6 +65,7 @@ class Hist(Stat):
     This function allows you to specify bins in several different ways, such as
     by setting the total number of bins to use, the width of each bin, or the
     specific locations where the bins should break.
+
 
     Examples
     --------
@@ -122,7 +90,7 @@ class Hist(Stat):
 
     def _define_bin_edges(self, vals, weight, bins, binwidth, binrange, discrete):
         """Inner function that takes bin parameters as arguments."""
-        vals = vals.replace(-np.inf, np.nan).replace(np.inf, np.nan).dropna()
+        vals = vals.dropna()
 
         if binrange is None:
             start, stop = vals.min(), vals.max()
@@ -131,9 +99,10 @@ class Hist(Stat):
 
         if discrete:
             bin_edges = np.arange(start - .5, stop + 1.5)
+        elif binwidth is not None:
+            step = binwidth
+            bin_edges = np.arange(start, stop + step, step)
         else:
-            if binwidth is not None:
-                bins = int(round((stop - start) / binwidth))
             bin_edges = np.histogram_bin_edges(vals, bins, binrange, weight)
 
         # TODO warning or cap on too many bins?
@@ -198,12 +167,10 @@ class Hist(Stat):
 
         return data.assign(**{self.stat: hist})
 
-    def __call__(
-        self, data: DataFrame, groupby: GroupBy, orient: str, scales: dict[str, Scale],
-    ) -> DataFrame:
+    def __call__(self, data, groupby, orient, scales):
 
         scale_type = scales[orient].__class__.__name__.lower()
-        grouping_vars = [str(v) for v in data if v in groupby.order]
+        grouping_vars = [v for v in data if v in groupby.order]
         if not grouping_vars or self.common_bins is True:
             bin_kws = self._define_bin_params(data, orient, scale_type)
             data = groupby.apply(data, self._eval, orient, bin_kws)
@@ -212,8 +179,12 @@ class Hist(Stat):
                 bin_groupby = GroupBy(grouping_vars)
             else:
                 bin_groupby = GroupBy(self.common_bins)
-                self._check_grouping_vars("common_bins", grouping_vars)
-
+                undefined = set(self.common_bins) - set(grouping_vars)
+                if undefined:
+                    param = f"{self.__class__.__name__}.common_bins"
+                    names = ", ".join(f"{x!r}" for x in undefined)
+                    msg = f"Undefined variables(s) passed to `{param}`: {names}."
+                    warn(msg)
             data = bin_groupby.apply(
                 data, self._get_bins_and_eval, orient, groupby, scale_type,
             )
@@ -222,11 +193,16 @@ class Hist(Stat):
             data = self._normalize(data)
         else:
             if self.common_norm is False:
-                norm_groupby = GroupBy(grouping_vars)
+                norm_grouper = grouping_vars
             else:
-                norm_groupby = GroupBy(self.common_norm)
-                self._check_grouping_vars("common_norm", grouping_vars)
-            data = norm_groupby.apply(data, self._normalize)
+                norm_grouper = self.common_norm
+                undefined = set(self.common_norm) - set(grouping_vars)
+                if undefined:
+                    param = f"{self.__class__.__name__}.common_norm"
+                    names = ", ".join(f"{x!r}" for x in undefined)
+                    msg = f"Undefined variables(s) passed to `{param}`: {names}."
+                    warn(msg)
+            data = GroupBy(norm_grouper).apply(data, self._normalize)
 
         other = {"x": "y", "y": "x"}[orient]
         return data.assign(**{other: data[self.stat]})

@@ -44,7 +44,6 @@ Mark objects
     Lines
     Path
     Paths
-    Dash
     Range
 
 .. rubric:: Bar marks
@@ -86,9 +85,7 @@ Stat objects
 
     Agg
     Est
-    Count
     Hist
-    KDE
     Perc
     PolyFit
 
@@ -114,7 +111,6 @@ Scale objects
     :template: scale
     :nosignatures:
 
-    Boolean
     Continuous
     Nominal
     Temporal
