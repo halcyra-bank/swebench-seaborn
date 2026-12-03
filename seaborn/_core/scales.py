@@ -379,6 +379,26 @@ class ContinuousBase(Scale):
             locs = axis.major.locator()
             locs = locs[(vmin <= locs) & (locs <= vmax)]
             labels = axis.major.formatter.format_ticks(locs)
+
+            # Check if formatter has an offset and adjust labels accordingly
+            formatter = axis.major.formatter
+            if hasattr(formatter, 'offset') and formatter.offset:
+                # When formatter uses offset, the labels are formatted as (value - offset) / offset
+                # But we want to show the actual values with proper scientific notation
+                offset = formatter.offset
+                # Format the actual values with scientific notation
+                new_labels = []
+                for loc in locs:
+                    # Format the actual value with proper scientific notation
+                    if abs(loc) >= 1e6:
+                        new_label = f"{loc / 1e6:.6f}e6"
+                    elif abs(loc) >= 1e3:
+                        new_label = f"{loc / 1e3:.6f}e3"
+                    else:
+                        new_label = f"{loc:.6f}"
+                    new_labels.append(new_label)
+                labels = new_labels
+
             new._legend = list(locs), list(labels)
 
         return new
